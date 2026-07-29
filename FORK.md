@@ -133,17 +133,63 @@ caller-supplied, since those files come from the user.
 
 ## Status
 
-All seven tools build and run for both targets. Verified under Node:
+All seven tools build and run for both targets, and the **wasm build is
+numerically exact**.
 
-- `psign` renders a Radiance picture with `RAYPATH` set, and `pfilt -x /2 -y /2`,
-  `ra_xyze -r` and `pcompos -x 20 -y 20` each transform it to the expected
-  resolution.
-- `getinfo -a` appends header entries, which is what the pipeline uses it for.
-- `pcomb` works with an inline `-e` expression, with `-f` resolving through
-  `RAYPATH` from a different working directory, and fails cleanly with exit 1
-  when the `.cal` file is not on the path.
+### Validation against native, same commit
 
-**Not yet done:** per-tool numerical comparison against native binaries on the
-reference bracket, and any browser-tab run. Both are tracked in
-[HDRICalibrationTool#229](https://github.com/radiantlab/HDRICalibrationTool/issues/229)
-and [#234](https://github.com/radiantlab/HDRICalibrationTool/issues/234).
+The whole HDRICalibrationTool pipeline was run twice over both reference
+brackets -- once with a native build of this tree, once with the wasm build --
+chaining the stages so accumulating divergence would show up, and comparing the
+pixel payload at every stage.
+
+| Bracket | Base image | Stages compared |
+|---|---|---|
+| JPEG | 18 frames merged to 5616x3744 | `ra_xyze` -> `pcompos` -> `pfilt` -> `pcomb` x4 -> `getinfo` -> `evalglare`, plus `psign` |
+| CR2 | 10 frames via `dcraw_emu` merged to 5796x3870 | same |
+
+Against a **stock native build** roughly 0.005% of channels differ, unbiased
+(mean value ratio 1.0000002), with `evalglare -V` agreeing to about 1e-7
+relative. Divergence does not accumulate across stages; it decreases.
+
+Against a native build with **`-ffp-contract=off`**, every stage of both
+brackets is **byte-identical**, including `evalglare`'s reported vertical
+illuminance:
+
+```
+01_nullify     IDENTICAL   70,241,885 bytes of pixel data  -Y 3870 +X 5796
+02_crop        IDENTICAL   42,574,047 bytes
+03_resize      IDENTICAL    3,222,351 bytes
+04_projection  IDENTICAL    2,545,386 bytes
+05_vignetting  IDENTICAL    2,554,180 bytes
+06_nd          IDENTICAL    2,554,180 bytes
+07_photometric IDENTICAL    2,554,466 bytes
+08_header      IDENTICAL    2,554,466 bytes
+10_psign       IDENTICAL        8,404 bytes
+evalglare -V   IDENTICAL   19.663551
+```
+
+**So the entire difference is arm64 FMA contraction, not a wasm defect.**
+arm64 fuses `a*b+c` into a single instruction with one rounding step; wasm MVP
+has no FMA and must round twice. Confirmed by the control: native-default
+vs native-`-ffp-contract=off` reproduces exactly the same 2,158-channel
+difference that native-default vs wasm shows.
+
+If anything the wasm build is the more portable one -- an x86 native build
+without FMA enabled would agree with it too.
+
+### Comparing against an installed Radiance
+
+Build native from **this tree** rather than using an installed Radiance. A
+stock macOS install reports `RADIANCE 6.0a 2024-04-21 (6.0.3be7601c69)`, which
+is over two years behind `main`, so a comparison against it confounds version
+drift with wasm effects. (In this case both gave the same answer, but that was
+luck, not method.)
+
+### Not yet done
+
+Browser-tab execution. The `build-web` variant links and its embedding
+mechanism is verified under node -- `FS` stays usable after `callMain` returns
+despite `EXIT_RUNTIME=1`, and the `FS.close`/`FS.open` fd-reuse trick redirects
+stdio correctly -- but it has never been instantiated in a browser. Tracked in
+[HDRICalibrationTool#234](https://github.com/radiantlab/HDRICalibrationTool/issues/234).
