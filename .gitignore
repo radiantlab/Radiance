@@ -1,3 +1,7 @@
 /build
 /build_win
 .DS_Store
+
+# Emscripten build trees
+build-wasm/
+build-web/

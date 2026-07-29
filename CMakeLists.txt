@@ -80,7 +80,15 @@ endif()
 if(UNIX)
   set(CPACK_PACKAGING_INSTALL_PREFIX "/usr/local/radiance")
   add_definitions(-Dlinux -D_FILE_OFFSET_BITS=64 -DNOSTEREO)
-  if(NOT APPLE)
+  # Emscripten sets UNIX and not APPLE, so it lands here, and emcc rejects the
+  # x86 SIMD flags outright: "passing any of -msse ... -mavx2, -mfma ... also
+  # requires passing -msimd128". Its equivalent would be -msimd128, but nothing
+  # in the wasm tool set needs vectorising, so the flags are simply dropped.
+  #
+  # Note src/util/CMakeLists.txt:25-34 does this the careful way, gating on
+  # check_c_compiler_flag and applying the flags to mmavx2.c alone. Here they
+  # are global and unconditional, which is what makes them a problem.
+  if(NOT APPLE AND NOT EMSCRIPTEN)
     add_compile_options(-mavx2 -mfma)
   endif()
 else()
@@ -199,6 +207,70 @@ if(WIN32)
 endif()
 
 add_subdirectory("src")
+
+if(EMSCRIPTEN)
+  # The tools the HDRICalibrationTool pipeline invokes. Adding another Radiance
+  # tool to the wasm build is one entry here -- its target already exists.
+  set(RADIANCE_WASM_TOOLS evalglare getinfo pcomb pcompos pfilt psign ra_xyze)
+
+  option(RADIANCE_WASM_NODERAWFS
+         "Use the real filesystem via NODERAWFS (node only, keeps argv/paths native)" ON)
+
+  foreach(_tool ${RADIANCE_WASM_TOOLS})
+    if(NOT TARGET ${_tool})
+      message(FATAL_ERROR "RADIANCE_WASM_TOOLS names '${_tool}', which is not a target")
+    endif()
+
+    target_link_options(${_tool} PRIVATE
+      # Without growth the heap stays at the 16 MB default and evalglare aborts
+      # with Aborted(OOM) before it reads a single pixel.
+      -sALLOW_MEMORY_GROWTH=1
+      # wasm32 hard ceiling. hdrgen measured a ~1.6 GB floor that scales with
+      # frame area on the reference bracket, so this is real headroom, not slack.
+      -sMAXIMUM_MEMORY=4GB
+      # The default 64 KB stack is too small for the recursive image ops these
+      # share with panlib; that is the usual cause of an unexplained early abort.
+      -sSTACK_SIZE=5MB
+      # Propagate the process exit code instead of exiting 0 regardless. The
+      # pipeline checks it.
+      -sEXIT_RUNTIME=1
+    )
+
+    if(RADIANCE_WASM_NODERAWFS)
+      # Same argv and same real file paths as the native binary, which is what
+      # makes native-vs-wasm output a direct A/B rather than a filesystem
+      # plumbing exercise. This is the build to validate against.
+      target_link_options(${_tool} PRIVATE
+        -sNODERAWFS=1 -sENVIRONMENT=node -sINVOKE_RUN=1)
+    else()
+      # Browser build. INVOKE_RUN must be 0: with it on, main() runs at
+      # instantiation, before JS has any chance to write inputs into the
+      # filesystem. FS and callMain have to be exported or JS cannot reach the
+      # filesystem that FORCE_FILESYSTEM compiles in.
+      target_link_options(${_tool} PRIVATE
+        -sFORCE_FILESYSTEM=1
+        -sMODULARIZE=1 -sEXPORT_ES6=1
+        -sENVIRONMENT=web,worker
+        -sINVOKE_RUN=0
+        "-sEXPORTED_RUNTIME_METHODS=['FS','callMain']")
+    endif()
+  endforeach()
+
+  # psign resolves its font through the RAYPATH library search (psign.c calls
+  # getfont, which goes through getpath/getrlibpath). Unlike pcomb's -f .cal
+  # files the font is never user-supplied, so embedding it at the compiled-in
+  # DEFPATH removes the lookup entirely rather than requiring every caller to
+  # set RAYPATH.
+  #
+  # Only for the browser build: --embed-file is rejected outright under
+  # NODERAWFS, which disables the virtual filesystem. Under NODERAWFS psign
+  # finds the font on the real filesystem exactly as the native binary does,
+  # so there is nothing to embed.
+  if(NOT RADIANCE_WASM_NODERAWFS)
+    target_link_options(psign PRIVATE
+      "SHELL:--embed-file ${CMAKE_CURRENT_SOURCE_DIR}/resources/fonts/helvet.fnt@/usr/local/lib/ray/helvet.fnt")
+  endif()
+endif()
 
 set(test_dir "${CMAKE_CURRENT_SOURCE_DIR}/test/test data")
 

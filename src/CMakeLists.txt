@@ -1,6 +1,9 @@
 # RCSid $Id: CMakeLists.txt,v 1.10 2025/07/24 01:24:01 greg Exp $
 
-if(UNIX)
+# Emscripten sets UNIX, but folds libm into libc, so there is no separate
+# library to find and the FATAL_ERROR below would stop the configure dead.
+# Leaving LIB_M empty is correct there: the math symbols resolve anyway.
+if(UNIX AND NOT EMSCRIPTEN)
   find_library(LIB_M m DOC "Path to libm")
   if(NOT LIB_M)
     message(FATAL_ERROR "Cannot build radiance without libm.  Please set LIB_M")
