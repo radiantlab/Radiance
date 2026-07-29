@@ -20,15 +20,17 @@ the wasm build is one entry in `RADIANCE_WASM_TOOLS`; the target already exists.
 
 ## Branches
 
-| Branch | What it is |
-|---|---|
-| `main` | Tracks upstream `master`. Sync deliberately, never automatically. |
-| `wasm-build` | The Emscripten changes, rebased onto current `main`. |
-| `cvsimport` | Upstream's default branch. Import tooling only, no source. Ignore it. |
+**`main` only.** Upstream's working branch is `master` and its default branch is
+`cvsimport` (import tooling, no source); this fork keeps neither. Everything
+lands on `main`, including any CI workflows.
 
-Upstream's default branch is `cvsimport` and its working branch is `master`;
-here that becomes `main`. When syncing, the remote branch to fetch is still
-`master`.
+When syncing, the remote branch to fetch is still upstream's `master`:
+
+```sh
+git remote add upstream https://github.com/LBNL-ETA/Radiance.git   # once
+git fetch upstream master
+git merge upstream/master        # then work through the checklist below
+```
 
 ## Upstream sync checklist
 
