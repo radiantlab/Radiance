@@ -1,0 +1,188 @@
+name: WebAssembly
+
+on:
+  push:
+    branches: [main]
+    tags: ['wasm-v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # The tools the HDRICalibrationTool pipeline invokes. Keep in sync with
+  # RADIANCE_WASM_TOOLS in CMakeLists.txt.
+  TOOLS: evalglare getinfo pcomb pcompos pfilt psign ra_xyze
+  # Pinned deliberately. emcc's floating point code generation decides output
+  # bytes, so an unpinned toolchain makes byte comparisons non-reproducible.
+  # This is the version the port was validated against.
+  EMSDK_IMAGE: emscripten/emsdk:6.0.4
+
+jobs:
+  build:
+    name: build ${{ matrix.variant }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # NODERAWFS: real filesystem, same argv and paths as native.
+          - { variant: node,    dir: build-wasm, noderawfs: 'ON' }
+          # ES modules, virtual filesystem, FS/callMain/HEAPU8 exported.
+          - { variant: browser, dir: build-web,  noderawfs: 'OFF' }
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD":/src -w /src "$EMSDK_IMAGE" bash -c "
+            emcmake cmake -S . -B '${{ matrix.dir }}' \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DBUILD_HEADLESS=ON -DBUILD_QT=OFF \
+              -DRADIANCE_WASM_NODERAWFS=${{ matrix.noderawfs }} &&
+            cmake --build '${{ matrix.dir }}' --target $TOOLS -j \$(nproc)"
+
+      - name: Check every tool produced both artifacts
+        run: |
+          set -euo pipefail
+          for t in $TOOLS; do
+            for ext in js wasm; do
+              f="${{ matrix.dir }}/bin/$t.$ext"
+              [ -s "$f" ] || { echo "::error::missing or empty $f"; exit 1; }
+            done
+            printf '%-12s %9s bytes of wasm\n' "$t" "$(stat -c%s "${{ matrix.dir }}/bin/$t.wasm")"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: radiance-wasm-${{ matrix.variant }}
+          # one glob per line: upload-artifact does not do brace expansion
+          path: |
+            ${{ matrix.dir }}/bin/*.js
+            ${{ matrix.dir }}/bin/*.wasm
+          if-no-files-found: error
+
+  # What this catches: build breakage, wrong link flags, a tool that aborts on
+  # startup, stdio redirection breaking, and gross numerical regressions.
+  #
+  # What it does NOT catch, and must not be read as covering: the fine-grained
+  # numerical parity measured in radiantlab/HDRICalibrationTool#229. That
+  # difference is ~0.003% of channels on 67-megapixel photographs. A small
+  # synthetic fixture has far too few samples to ever surface it -- verified by
+  # negative control: an FMA-enabled native build produces byte-identical output
+  # to wasm on this fixture, so the comparison below would pass either way.
+  # Real numerical parity needs the reference brackets, which live outside this
+  # repo.
+  smoke-node:
+    name: node smoke test
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: radiance-wasm-node
+          path: wasm-bin
+
+      # -ffp-contract=off is not load-bearing for the fixture below (see above),
+      # but it is kept so the assertion stays correct if the fixture is ever
+      # given real imagery. Without it, arm64 and x86-64 fuse a*b+c with a
+      # single rounding step where wasm MVP rounds twice, and a real-image
+      # comparison would fail spuriously.
+      - name: Build native with FP contraction disabled
+        run: |
+          set -euo pipefail
+          cmake -S . -B build-native \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_HEADLESS=ON -DBUILD_QT=OFF \
+            -DCMAKE_C_FLAGS="-ffp-contract=off" -DCMAKE_CXX_FLAGS="-ffp-contract=off"
+          cmake --build build-native --target $TOOLS -j "$(nproc)"
+
+      # Self-contained: psign renders a picture out of nothing, so no external
+      # test data is needed. The chain covers five of the seven tools plus the
+      # stdin/stdout redirection the pipeline depends on.
+      - name: Run the same tool chain natively and under wasm
+        run: |
+          set -euo pipefail
+          export RAYPATH="$PWD/resources/fonts"
+          mkdir -p out/native out/wasm
+
+          native() { "$PWD/build-native/bin/$1" "${@:2}"; }
+          wasm()   { node "$PWD/wasm-bin/$1.js" "${@:2}"; }
+
+          run_chain() {   # $1 = output tag, $2 = invoker function
+            local d="out/$1" r="$2"
+            "$r" psign   -h 64 "RADIANCE WASM"                 > "$d/01_psign.hdr"
+            "$r" pfilt   -1 -x 200 -y 40 "$d/01_psign.hdr"     > "$d/02_pfilt.hdr"
+            "$r" pcompos -x 100 -y 20 "$d/02_pfilt.hdr" -0 -0  > "$d/03_pcompos.hdr"
+            "$r" ra_xyze -r -o "$d/03_pcompos.hdr" "$d/04_raxyze.hdr"
+            "$r" getinfo -a "VIEW= -vta -vv 180 -vh 180" \
+              < "$d/04_raxyze.hdr" > "$d/05_getinfo.hdr"
+          }
+
+          run_chain native native
+          run_chain wasm   wasm
+
+      - name: Compare pixel payloads
+        run: |
+          set -euo pipefail
+          fail=0
+          for s in 01_psign 02_pfilt 03_pcompos 04_raxyze 05_getinfo; do
+            python3 .github/scripts/cmp_payload.py \
+              "out/native/$s.hdr" "out/wasm/$s.hdr" "$s" || fail=1
+          done
+          if [ "$fail" -ne 0 ]; then
+            echo "::error::wasm output diverged from native on the smoke fixture"
+            exit 1
+          fi
+          echo "all stages byte-identical"
+
+      # evalglare is the only tool whose dependencies (reetz, pictool) are not
+      # in panlib's rtrad source list, so nothing else in the build proves they
+      # work. Run it rather than merely linking it.
+      - name: Run evalglare
+        run: |
+          set -euo pipefail
+          export RAYPATH="$PWD/resources/fonts"
+          node wasm-bin/evalglare.js -vta -vv 180 -vh 180 -V out/wasm/05_getinfo.hdr \
+            2>/dev/null | tail -1 | tee ev.txt
+          grep -Eq '^[0-9]+\.[0-9]+$' ev.txt \
+            || { echo "::error::evalglare did not print a vertical illuminance value"; exit 1; }
+
+  # The browser build has a failure mode no static check catches: psign resolves
+  # its font through the RAYPATH search, which does not exist under a virtual
+  # filesystem, so that build embeds helvet.fnt at the compiled-in DEFPATH. If
+  # those two stop matching, psign fails at runtime with "cannot find font
+  # file". This runs it in a real browser with no RAYPATH set.
+  smoke-browser:
+    name: browser smoke test
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: radiance-wasm-browser
+          path: web/rad
+
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+
+      - name: Install Chromium
+        run: npx --yes playwright@1.62.0 install --with-deps chromium
+
+      - name: Run psign in a browser and check the embedded font
+        run: |
+          set -euo pipefail
+          cp .github/scripts/browser-smoke.html web/index.html
+          npx --yes http-server@14 web -p 8731 --silent &
+          for _ in $(seq 1 30); do
+            curl -sf -o /dev/null http://127.0.0.1:8731/index.html && break
+            sleep 1
+          done
+          node .github/scripts/browser-smoke.mjs

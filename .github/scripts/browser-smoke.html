@@ -1,0 +1,57 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Radiance wasm browser smoke test</title>
+<pre id="log"></pre>
+<script type="module">
+// Runs psign in the browser build with no RAYPATH set. The font can therefore
+// only come from the copy embedded at the compiled-in DEFPATH, which is the
+// thing this test exists to prove.
+const el = document.getElementById("log");
+const out = (s) => { el.textContent += s + "\n"; };
+const result = { ok: false };
+
+try {
+  const mod = (await import("./rad/psign.js")).default;
+  const M = await mod();
+
+  M.FS.mkdir("/w");
+  M.FS.chdir("/w");
+  // no shell in wasm: close fd 1 and reopen, since Emscripten hands out the
+  // lowest free descriptor
+  M.FS.close(M.FS.streams[1]);
+  M.FS.open("/w/out.hdr", "w");
+
+  const code = M.callMain(["-h", "64", "RADIANCE WASM"]);
+  out("exit code: " + code);
+
+  // FS must still be usable here: EXIT_RUNTIME=1 tears the runtime down when
+  // main returns, and if it took the filesystem with it there would be no way
+  // to retrieve output at all.
+  const bytes = M.FS.readFile("/w/out.hdr");
+  out("output bytes: " + bytes.length);
+
+  const head = new TextDecoder().decode(bytes.subarray(0, 64));
+  out("starts with #?RADIANCE: " + head.startsWith("#?RADIANCE"));
+
+  let i = 0;
+  for (; i < bytes.length - 1; i++) if (bytes[i] === 10 && bytes[i + 1] === 10) break;
+  i += 2;
+  const resEnd = bytes.indexOf(10, i);
+  const resolution = new TextDecoder().decode(bytes.subarray(i, resEnd)).trim();
+  out("resolution: " + resolution);
+
+  const digest = await crypto.subtle.digest("SHA-256", bytes.subarray(resEnd + 1));
+  const hex = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  out("payload sha256: " + hex);
+
+  Object.assign(result, {
+    ok: code === 0 && bytes.length > 0 && head.startsWith("#?RADIANCE"),
+    code, bytes: bytes.length, resolution, payloadSha256: hex,
+    payloadBytes: bytes.length - resEnd - 1,
+  });
+} catch (e) {
+  out("ERROR: " + (e && e.stack ? e.stack : e));
+  result.error = String(e);
+}
+window.__smoke = result;
+</script>
