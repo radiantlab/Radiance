@@ -14,7 +14,7 @@ permissions:
 env:
   # The tools the HDRICalibrationTool pipeline invokes. Keep in sync with
   # RADIANCE_WASM_TOOLS in CMakeLists.txt.
-  TOOLS: evalglare getinfo pcomb pcompos pfilt psign ra_xyze
+  TOOLS: evalglare getinfo pcomb pcompos pextrem pfilt psign ra_xyze
   # Pinned deliberately. emcc's floating point code generation decides output
   # bytes, so an unpinned toolchain makes byte comparisons non-reproducible.
   # This is the version the port was validated against.

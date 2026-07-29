@@ -211,7 +211,12 @@ add_subdirectory("src")
 if(EMSCRIPTEN)
   # The tools the HDRICalibrationTool pipeline invokes. Adding another Radiance
   # tool to the wasm build is one entry here -- its target already exists.
-  set(RADIANCE_WASM_TOOLS evalglare getinfo pcomb pcompos pfilt psign ra_xyze)
+  # pextrem is needed by falsecolor, which always runs with -e in this
+  # pipeline: -e sets doextrem, and falsecolor.pl then shells out to
+  # `pextrem -o` for the image min/max. Easy to miss, because falsecolor
+  # itself is Perl and so never appears in this list.
+  set(RADIANCE_WASM_TOOLS
+      evalglare getinfo pcomb pcompos pextrem pfilt psign ra_xyze)
 
   option(RADIANCE_WASM_NODERAWFS
          "Use the real filesystem via NODERAWFS (node only, keeps argv/paths native)" ON)
