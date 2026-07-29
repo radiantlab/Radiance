@@ -252,7 +252,12 @@ if(EMSCRIPTEN)
         -sMODULARIZE=1 -sEXPORT_ES6=1
         -sENVIRONMENT=web,worker
         -sINVOKE_RUN=0
-        "-sEXPORTED_RUNTIME_METHODS=['FS','callMain']")
+        # HEAPU8 lets callers read the wasm linear memory size. With
+        # ALLOW_MEMORY_GROWTH the heap only grows, so reading its length
+        # after a run gives that run's high-water mark -- the only practical
+        # way to measure against the wasm32 ceiling, since callMain blocks
+        # its thread and cannot be polled.
+        "-sEXPORTED_RUNTIME_METHODS=['FS','callMain','HEAPU8']")
     endif()
   endforeach()
 
