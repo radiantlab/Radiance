@@ -157,14 +157,29 @@ jobs:
       # evalglare is the only tool whose dependencies (reetz, pictool) are not
       # in panlib's rtrad source list, so nothing else in the build proves they
       # work. Run it rather than merely linking it.
+      #
+      # Note `evalglare -V` exits 1 by design: it prints the vertical
+      # illuminance and quits. Without -V it exits 0. The Rust pipeline already
+      # accounts for this -- pipeline/evalglare.rs treats a NonZeroExit with
+      # non-empty stdout as success -- and this check mirrors that contract
+      # rather than asserting an exit code the tool never returns.
       - name: Run evalglare
         run: |
-          set -euo pipefail
+          set -uo pipefail
           export RAYPATH="$PWD/resources/fonts"
-          node wasm-bin/evalglare.js -vta -vv 180 -vh 180 -V out/wasm/05_getinfo.hdr \
-            2>/dev/null | tail -1 | tee ev.txt
-          grep -Eq '^[0-9]+\.[0-9]+$' ev.txt \
-            || { echo "::error::evalglare did not print a vertical illuminance value"; exit 1; }
+          set +e
+          node wasm-bin/evalglare.js -vta -vv 180 -vh 180 -V \
+            out/wasm/05_getinfo.hdr > ev.out 2> ev.err
+          rc=$?
+          set -e
+          value=$(tail -1 ev.out)
+          if ! printf '%s' "$value" | grep -Eq '^[0-9]+(\.[0-9]+)?$'; then
+            echo "::error::evalglare printed no vertical illuminance (exit $rc)"
+            echo "stdout:"; cat ev.out
+            echo "stderr:"; cat ev.err
+            exit 1
+          fi
+          echo "evalglare vertical illuminance: $value (exit $rc, expected 1 for -V)"
 
   # The browser build has a failure mode no static check catches: psign resolves
   # its font through the RAYPATH search, which does not exist under a virtual
