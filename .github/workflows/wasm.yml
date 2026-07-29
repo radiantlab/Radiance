@@ -94,6 +94,19 @@ jobs:
       # given real imagery. Without it, arm64 and x86-64 fuse a*b+c with a
       # single rounding step where wasm MVP rounds twice, and a real-image
       # comparison would fail spuriously.
+      # src/util/CMakeLists.txt:160 calls find_package(OpenGL REQUIRED) in its
+      # non-Apple branch, and it is NOT gated by BUILD_HEADLESS, so a headless
+      # Linux configure fails outright without the GL headers. macOS takes the
+      # sibling branch, which uses a non-fatal find_library, which is why this
+      # only shows up here. Installing the dev packages keeps the fix in CI
+      # rather than widening the fork's diff into upstream code.
+      #
+      # The wasm build is unaffected -- Emscripten ships its own libGL.a.
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libgl-dev libglu1-mesa-dev
+
       - name: Build native with FP contraction disabled
         run: |
           set -euo pipefail
@@ -173,14 +186,20 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
 
-      - name: Install Chromium
-        run: npx --yes playwright@1.62.0 install --with-deps chromium
+      # `npx playwright install` only downloads browsers. The driver script
+      # does `import { chromium } from "playwright"`, so the package itself has
+      # to be installed where node can resolve it.
+      - name: Install Playwright and Chromium
+        run: |
+          set -euo pipefail
+          npm install --no-save --no-audit --no-fund playwright@1.62.0
+          npx playwright install --with-deps chromium
 
       - name: Run psign in a browser and check the embedded font
         run: |
           set -euo pipefail
           cp .github/scripts/browser-smoke.html web/index.html
-          npx --yes http-server@14 web -p 8731 --silent &
+          python3 -m http.server 8731 --bind 127.0.0.1 --directory web &
           for _ in $(seq 1 30); do
             curl -sf -o /dev/null http://127.0.0.1:8731/index.html && break
             sleep 1
