@@ -2833,7 +2833,7 @@ in makeall/Rmakefile.
 Added rcomb -mt option to transpose concatenation matrix.
 
 ====================
-Version 6.1 (Released July 24, 2025)
+Version 6.1
 
 Fixed array limit bug in EPW file loader.
 
@@ -2908,8 +2908,8 @@ to eliminate boolean switch values other than 0, 1, +, and -,
 which are the only ones people use, hopefully.  Lettered
 boolean flag settings have always been confusing.
 
-The above changes were included in official LBNL patch
-release 6.0.2.
+(The above changes were included in official LBNL patch
+release 6.0.2.)
 
 Created csv2radspec tool to convert the Climate & Comfort Lab's
 Spectral Materials Database <https://spectraldb.com/> CSV file
@@ -2931,3 +2931,23 @@ Turned oconv "set overflow" error into a warning, meaning we
 allow small imperfections (holes) to appear in a model rather
 than failing altogether to create the octree.  I decided this
 was preferable in the case of really intractable CAD output.
+
+Fixed bug in source.cal optimization, where correction factor
+was not being applied for some light sources.  Thanks to Dimuu666
+for finding this error.
+
+Nathaniel Jones pointed out bug in rcontrib check for -cs setting,
+which must appear before any -m settings.  This wasn't being
+checked for no reset after -m setting.
+
+(The above changes were included in official LBNL patch
+release 6.0.3)
+
+Taoning Wang fixed some calibration errors in genssky and gensdaymtx
+discovered by Nima Forouzandeh.
+
+Fixed minor inclusion issue with files to separate in BSDF standalone
+library.
+
+(The above changes were included in official LBNL patch
+release 6.0.4)

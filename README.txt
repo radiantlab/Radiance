@@ -127,7 +127,7 @@ search on "Tcl/Tk" or go to "http://www.scriptics.com/software/tcltk/".)
 
 +++++++++++++++++ COPYRIGHT NOTICE +++++++++++++++++
 
-Radiance v5.4 Copyright (c) 1990 to 2022, The Regents of the University of 
+Radiance v6.1 Copyright (c) 1990 to 2027, The Regents of the University of 
 California, through Lawrence Berkeley National Laboratory (subject to receipt 
 of any required approvals from the U.S. Dept. of Energy).  All rights reserved.
 
