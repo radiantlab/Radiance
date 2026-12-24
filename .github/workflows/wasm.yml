@@ -107,12 +107,14 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends libgl-dev libglu1-mesa-dev
 
+      # -std=gnu17: GCC 15 defaults to C23, where `eindex()` declares a function
+      # with no arguments, and src/common/lamps.c still declares it that way.
       - name: Build native with FP contraction disabled
         run: |
           set -euo pipefail
           cmake -S . -B build-native \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_HEADLESS=ON -DBUILD_QT=OFF \
-            -DCMAKE_C_FLAGS="-ffp-contract=off" -DCMAKE_CXX_FLAGS="-ffp-contract=off"
+            -DCMAKE_C_FLAGS="-ffp-contract=off -std=gnu17" -DCMAKE_CXX_FLAGS="-ffp-contract=off"
           cmake --build build-native --target $TOOLS -j "$(nproc)"
 
       # Self-contained: psign renders a picture out of nothing, so no external
